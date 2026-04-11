@@ -1,8 +1,9 @@
-export default function Home() {
-  return (
-    <main className="flex min-h-screen flex-col items-center justify-center p-8">
-      <h1 className="text-3xl font-bold">Hello, World!</h1>
-      <p className="mt-4 text-gray-500">Next.js + Supabase プロジェクト</p>
-    </main>
-  );
+import { getServerSession } from "next-auth"
+import { redirect } from "next/navigation"
+import { authOptions } from "@/lib/auth"
+
+export default async function RootPage() {
+  const session = await getServerSession(authOptions)
+  if (session?.user) redirect("/tracker")
+  redirect("/login")
 }

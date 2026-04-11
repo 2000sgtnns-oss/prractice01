@@ -1,0 +1,358 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ─── NextAuth Required Models ─────────────────────────────────────────────────
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ─── Enums ────────────────────────────────────────────────────────────────────
+
+enum Role {
+  ADMIN
+  MANAGER
+  MEMBER
+}
+
+enum ViewScope {
+  SELF
+  PROJECT
+  ALL
+}
+
+enum BillingType {
+  HOURLY
+  MONTHLY_FIXED
+  FIXED_PLUS_EXTRA
+}
+
+enum ProjectStatus {
+  ACTIVE
+  ON_HOLD
+  COMPLETED
+  CANCELLED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  URGENT
+}
+
+enum WorkLogStatus {
+  DRAFT
+  IN_PROGRESS
+  DONE
+  LOCKED
+}
+
+enum WorkLogSource {
+  MANUAL
+  TIMER
+  GOOGLE_CALENDAR
+}
+
+// ─── Core Models ──────────────────────────────────────────────────────────────
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  image         String?
+  emailVerified DateTime?
+  role          Role      @default(MEMBER)
+  viewScope     ViewScope @default(SELF)
+  isActive      Boolean   @default(true)
+
+  /// デフォルト原価単価（時給）
+  defaultCostRate    Decimal? @db.Decimal(10, 2)
+  /// デフォルト請求単価（時給）
+  defaultBillingRate Decimal? @db.Decimal(10, 2)
+
+  accounts     Account[]
+  sessions     Session[]
+  workLogs     WorkLog[]    @relation("WorkLogUser")
+  lockedLogs   WorkLog[]    @relation("WorkLogLockedBy")
+  unlockedLogs WorkLog[]    @relation("WorkLogUnlockedBy")
+  timer        Timer?
+  memberRates  MemberRate[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model TeamSettings {
+  id          String  @id @default(cuid())
+  companyName String  @default("My Company")
+  logoUrl     String?
+  address     String?
+  phone       String?
+  email       String?
+  website     String?
+
+  invoicePrefix    String  @default("INV")
+  taxRate          Decimal @default(0.10) @db.Decimal(5, 4)
+  paymentTermsDays Int     @default(30)
+  invoiceNotes     String? @db.Text
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Client {
+  id           String  @id @default(cuid())
+  name         String
+  code         String? @unique
+  contactName  String?
+  contactEmail String?
+  address      String?
+  phone        String?
+  /// インボイス登録番号
+  invoiceRegistrationNumber String?
+  notes        String? @db.Text
+  isActive     Boolean @default(true)
+
+  contracts   Contract[]
+  workLogs    WorkLog[]
+  memberRates MemberRate[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Contract {
+  id       String @id @default(cuid())
+  clientId String
+  name     String
+
+  billingType             BillingType
+  /// 時給（HOURLY 用）
+  hourlyRate              Decimal? @db.Decimal(10, 2)
+  /// 月額固定費（MONTHLY_FIXED / FIXED_PLUS_EXTRA 用）
+  monthlyFixedAmount      Decimal? @db.Decimal(12, 2)
+  /// 固定費に含む基準工数（FIXED_PLUS_EXTRA 用）
+  baseHours               Decimal? @db.Decimal(8, 2)
+  /// 超過時間単価（FIXED_PLUS_EXTRA 用）
+  extraHourlyRate         Decimal? @db.Decimal(10, 2)
+  /// 契約全体の想定工数
+  estimatedHours          Decimal? @db.Decimal(8, 2)
+  /// 月額契約の適正工数目安
+  appropriateMonthlyHours Decimal? @db.Decimal(6, 2)
+
+  /// 締め日（1–31）
+  billingDay       Int?
+  /// 支払サイト（日数）
+  paymentTermsDays Int?
+  taxRate          Decimal? @db.Decimal(5, 4)
+  notes            String?  @db.Text
+
+  startDate DateTime?
+  endDate   DateTime?
+  isActive  Boolean   @default(true)
+
+  client   Client    @relation(fields: [clientId], references: [id])
+  projects Project[]
+  workLogs WorkLog[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Project {
+  id         String @id @default(cuid())
+  contractId String
+  /// 検索高速化のため非正規化
+  clientId   String
+  name       String
+  code       String?
+
+  estimatedHours Decimal?      @db.Decimal(8, 2)
+  status         ProjectStatus @default(ACTIVE)
+
+  startDate DateTime?
+  endDate   DateTime?
+  notes     String?   @db.Text
+
+  contract    Contract     @relation(fields: [contractId], references: [id])
+  workLogs    WorkLog[]
+  timers      Timer[]
+  memberRates MemberRate[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model WorkType {
+  id   String @id @default(cuid())
+  name String @unique
+
+  workLogs WorkLog[]
+  timers   Timer[]
+
+  createdAt DateTime @default(now())
+}
+
+model Tag {
+  id    String @id @default(cuid())
+  name  String @unique
+  color String @default("#6366f1")
+
+  workLogs WorkLog[]
+
+  createdAt DateTime @default(now())
+}
+
+model NonBillableReason {
+  id   String @id @default(cuid())
+  name String @unique
+
+  workLogs WorkLog[]
+
+  createdAt DateTime @default(now())
+}
+
+// ─── Timer（アクティブタイマー、1人1件制限） ──────────────────────────────────
+
+model Timer {
+  id String @id @default(cuid())
+
+  /// UNIQUE 制約で1人1タイマーを保証
+  userId     String  @unique
+  clientId   String?
+  contractId String?
+  projectId  String?
+  workTypeId String?
+
+  taskName String?
+  memo     String? @db.Text
+
+  startedAt DateTime @default(now())
+
+  user     User      @relation(fields: [userId], references: [id])
+  project  Project?  @relation(fields: [projectId], references: [id])
+  workType WorkType? @relation(fields: [workTypeId], references: [id])
+
+  createdAt DateTime @default(now())
+}
+
+// ─── WorkLog（作業ログ） ──────────────────────────────────────────────────────
+
+model WorkLog {
+  id String @id @default(cuid())
+
+  userId     String
+  clientId   String?
+  contractId String?
+  projectId  String?
+  workTypeId String?
+
+  taskName String
+  memo     String? @db.Text
+
+  startedAt       DateTime
+  endedAt         DateTime
+  durationMinutes Int
+
+  priority Priority      @default(MEDIUM)
+  status   WorkLogStatus @default(DONE)
+
+  isBillable          Boolean @default(true)
+  nonBillableReasonId String?
+
+  /// 記録時点のスナップショット（後から単価変更されても影響しない）
+  costRate           Decimal @default(0) @db.Decimal(10, 2)
+  billingRate        Decimal @default(0) @db.Decimal(10, 2)
+  transportationCost Decimal @default(0) @db.Decimal(10, 2)
+  outsourcingCost    Decimal @default(0) @db.Decimal(10, 2)
+
+  isLocked     Boolean   @default(false)
+  lockedAt     DateTime?
+  lockedById   String?
+  unlockedAt   DateTime?
+  unlockedById String?
+
+  invoiceId     String?
+  source        WorkLogSource @default(MANUAL)
+  googleEventId String?
+
+  user              User               @relation("WorkLogUser", fields: [userId], references: [id])
+  client            Client?            @relation(fields: [clientId], references: [id])
+  contract          Contract?          @relation(fields: [contractId], references: [id])
+  project           Project?           @relation(fields: [projectId], references: [id])
+  workType          WorkType?          @relation(fields: [workTypeId], references: [id])
+  nonBillableReason NonBillableReason? @relation(fields: [nonBillableReasonId], references: [id])
+  lockedByUser      User?              @relation("WorkLogLockedBy", fields: [lockedById], references: [id])
+  unlockedByUser    User?              @relation("WorkLogUnlockedBy", fields: [unlockedById], references: [id])
+  tags              Tag[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([userId])
+  @@index([projectId])
+  @@index([clientId])
+  @@index([startedAt(sort: Desc)])
+  @@index([isBillable])
+  @@index([isLocked])
+}
+
+// ─── MemberRate（メンバー別単価） ─────────────────────────────────────────────
+
+model MemberRate {
+  id String @id @default(cuid())
+
+  userId String
+  /// NULL = デフォルト単価
+  clientId  String?
+  projectId String?
+
+  costRate    Decimal @db.Decimal(10, 2)
+  billingRate Decimal @db.Decimal(10, 2)
+
+  validFrom DateTime  @default(now())
+  validTo   DateTime?
+
+  user    User     @relation(fields: [userId], references: [id])
+  client  Client?  @relation(fields: [clientId], references: [id])
+  project Project? @relation(fields: [projectId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
